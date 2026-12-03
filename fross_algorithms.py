@@ -40,7 +40,7 @@ def _memory_score(query_terms: set[str], item: dict[str, Any], position: int) ->
     except (TypeError, ValueError):
         importance_score = 0.0
     # Relevance dominates; importance breaks ties without overpowering the query.
-    return coverage * 0.8 + importance_score * 0.15 + (1.0 / (position + 2)) * 0.05
+    return coverage * 0.8 + importance_score * 0.15 + min(position, 20) / 20 * 0.05
 
 
 def build_context_parts(
@@ -70,7 +70,7 @@ def build_context_parts(
         key=lambda pair: _memory_score(query_terms, pair[1], pair[0]),
         reverse=True,
     )
-    for _, item in ranked[:max_knowledge]:
+    for _, item in reversed(ranked[:max_knowledge]):
         title = str(item.get("title") or item.get("topic") or "").strip()[:120]
         summary = str(item.get("summary") or item.get("snippet") or "").strip()[:420]
         if title and summary:

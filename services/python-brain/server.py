@@ -776,19 +776,24 @@ def handle_model_upload(handler: BaseHTTPRequestHandler) -> None:
                 raise ValueError("Новая ONNX-модель не прошла проверку C++ runtime.")
 
         sha256 = digest.hexdigest()
+        manifest = {"tag": "huggingface-primary", "release_url": "", "download_url": ""}
+        manifest_warning = "GitHub Release storage is not configured; Hugging Face is the primary model store."
         if len(github_token) >= 20:
-            manifest, manifest_warning = _publish_checkpoint_to_github(
-                temp_checkpoint,
-                sha256=sha256,
-                training_steps=int(metrics["training_steps"]),
-                vocab_size=int(metrics["vocab_size"]),
-                parameters=int(metrics["parameters"]),
-                context_size=int(metrics["context_size"]),
-                github_token=github_token,
-            )
-        else:
-            manifest = {"tag": "huggingface-primary", "release_url": "", "download_url": ""}
-            manifest_warning = "GitHub Release storage is not configured; Hugging Face is the primary model store."
+            try:
+                manifest, manifest_warning = _publish_checkpoint_to_github(
+                    temp_checkpoint,
+                    sha256=sha256,
+                    training_steps=int(metrics["training_steps"]),
+                    vocab_size=int(metrics["vocab_size"]),
+                    parameters=int(metrics["parameters"]),
+                    context_size=int(metrics["context_size"]),
+                    github_token=github_token,
+                )
+            except Exception as github_error:
+                if len(hf_token) < 20 or not hf_repo:
+                    raise
+                manifest_warning = "GitHub mirror failed (" + type(github_error).__name__ + "); using Hugging Face as primary storage."
+                print("FROSS GitHub mirror failed; Hugging Face remains available: " + type(github_error).__name__, flush=True)
         huggingface_url = None
         huggingface_warning = ""
         if os.environ.get("FROSS_HF_MODEL_REPO", "").strip():

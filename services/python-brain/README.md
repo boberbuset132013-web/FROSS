@@ -30,10 +30,11 @@ The Docker build context must be the repository root.
 - Dockerfile: `services/python-brain/Dockerfile`
 - Build context: repository root (`.`)
 - Port: `10000`
-- Required secret: `FROSS_BRAIN_SERVICE_TOKEN`\n- Optional model storage: `HF_TOKEN` + `FROSS_HF_MODEL_REPO`; GitHub Release storage remains an optional fallback
+- Required secret: `FROSS_BRAIN_SERVICE_TOKEN`
+- Optional model storage: `HF_TOKEN` + `FROSS_HF_MODEL_REPO`; GitHub Release storage remains an optional fallback
 - Model release repository: `FROSS_MODEL_GITHUB_REPOSITORY` (defaults to `boberbuset132013-web/FROSS`)
 
-Normal builds use `FROSS_BUILD_BUNDLE_MODEL=0`; they do not train a model or bundle the checkpoint. At startup the service checks the latest GitHub Release asset `fross-transformer.pt`. It keeps the existing Brain 1.5 checkpoint until a Brain 1.6 checkpoint has been downloaded, checksum-verified and validated. If no new release is available, the older compatible model remains available as a fallback.
+Normal builds use `FROSS_BUILD_BUNDLE_MODEL=0`; they do not train a model or bundle the checkpoint. At startup the service checks the configured Hugging Face model repository first, then the latest GitHub Release asset `fross-transformer.pt`. It keeps the existing compatible checkpoint if remote storage is unavailable or a downloaded checkpoint fails strict validation.
 
 For controlled CI smoke tests only, `FROSS_MODEL_TEST_MODE=1` allows test vocabulary/context/architecture values to be supplied by environment variables. Do not enable test mode in production.
 
