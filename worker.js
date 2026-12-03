@@ -1993,9 +1993,6 @@ async function handleFrossModelUpload(request, env) {
 
   const githubToken = frossGithubToken(env);
   const serviceToken = frossBrainServiceToken(env);
-  if (githubToken.length < 20) {
-    return frossJson({ ok: false, error: "Секрет FROSS_GITHUB_TOKEN не настроен в Cloudflare Worker." }, 503, request);
-  }
   if (serviceToken.length < FROSS_MIN_BRAIN_TOKEN_LENGTH) {
     return frossJson({ ok: false, error: "Секрет FROSS_BRAIN_SERVICE_TOKEN не настроен." }, 503, request);
   }
@@ -2026,7 +2023,7 @@ async function handleFrossModelUpload(request, env) {
       headers: {
         "Content-Type": "application/octet-stream",
         "X-FROSS-Filename": encodeURIComponent(filename.slice(0, 240)),
-        "X-FROSS-GITHUB-TOKEN": githubToken,
+        ...(githubToken.length >= 20 ? { "X-FROSS-GITHUB-TOKEN": githubToken } : {}),
         "Authorization": "Bearer " + serviceToken,
         "Accept": "application/json",
       },

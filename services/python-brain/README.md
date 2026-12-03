@@ -31,9 +31,10 @@ The Docker build context must be the repository root.
 - Build context: repository root (`.`)
 - Port: `10000`
 - Required secret: `FROSS_BRAIN_SERVICE_TOKEN`
+- Optional model storage: `HF_TOKEN` + `FROSS_HF_MODEL_REPO`; GitHub Release storage remains an optional fallback
 - Model release repository: `FROSS_MODEL_GITHUB_REPOSITORY` (defaults to `boberbuset132013-web/FROSS`)
 
-Normal builds use `FROSS_BUILD_BUNDLE_MODEL=0`; they do not train a model or bundle the checkpoint. At startup the service checks the latest GitHub Release asset `fross-transformer.pt`. It keeps the existing Brain 1.5 checkpoint until a Brain 1.6 checkpoint has been downloaded, checksum-verified and validated. If no new release is available, the older compatible model remains available as a fallback.
+Normal builds use `FROSS_BUILD_BUNDLE_MODEL=0`; they do not train a model or bundle the checkpoint. At startup the service checks the configured Hugging Face model repository first, then the latest GitHub Release asset `fross-transformer.pt`. It keeps the existing compatible checkpoint if remote storage is unavailable or a downloaded checkpoint fails strict validation.
 
 For controlled CI smoke tests only, `FROSS_MODEL_TEST_MODE=1` allows test vocabulary/context/architecture values to be supplied by environment variables. Do not enable test mode in production.
 
@@ -67,3 +68,45 @@ After validation, the checkpoint can be published as a GitHub Release Asset name
 ## Automated checks
 
 GitHub Actions tests tokenizer preparation, the exact Brain 1.6 architecture/parameter count, checkpoint resume, quantized package round-trip, long-context attention gradients, Python service startup and HTTP smoke behavior. The older Brain 1.4 seed is checked as a separate legacy artifact, not used to initialize Brain 1.6.
+
+
+## Hugging Face Hub integration
+
+Hugging Face is an optional storage and dataset source for the original FROSS model;
+it does not replace the Transformer with a hosted model or inference API.
+
+Configure these **Hostless runtime secrets/environment variables**:
+
+- `HF_TOKEN`: a Hugging Face access token with read/write access to the selected repositories.
+- `FROSS_HF_MODEL_REPO`: model repository ID, for example `your-account/fross-brain-16`.
+- `FROSS_HF_DATASET_REPO`: dataset repository ID, for example `your-account/fross-training-data`.
+
+The adapter creates new repositories as private. A Hugging Face token is sufficient for model upload when the GitHub token is not configured; if both stores are configured, FROSS writes to both. At startup, FROSS first checks the configured
+Hugging Face model repository, validates the checkpoint metadata and strict tensor loading,
+then falls back to the existing GitHub Release/local checkpoint path if Hub is unavailable.
+After a verified model upload, the Python service mirrors the checkpoint to Hugging Face when
+the model repository and token are configured. GitHub Release storage remains enabled as a
+fallback and is not deleted.
+
+At the beginning of a training run, a configured private Dataset repository is used as the
+corpus source. The exact merged corpus used for that run is then uploaded as
+`fross_corpus.jsonl`. If no dataset repository is configured or Hub is unavailable,
+the original repository corpora remain the offline fallback.
+
+## Generation algorithms
+
+`fross_algorithms.py` supplies deterministic context ranking, Unicode-safe input cleanup,
+repetition penalty, nucleus (top-p) filtering and output cleanup around the existing model.
+The learned weights and Transformer architecture remain FROSS-owned. These algorithms improve
+sampling/context handling; they do not substitute for more training data or optimizer steps.
+
+
+### Resumable training checkpoints
+
+When `HF_TOKEN` and `FROSS_HF_MODEL_REPO` are configured, each successfully completed
+website training stage uploads `fross-training-checkpoint.pt` to the private model repository.
+This is the full training checkpoint, including optimizer and RNG state; it is separate from
+the compact inference file `fross-transformer.pt`. If the Hostless container restarts and the
+local training file is missing, the next non-fresh training run restores the resumable checkpoint
+from Hugging Face before checking the stage target. The default download size limit is 2 GiB and
+can be changed with `FROSS_HF_MAX_TRAINING_CHECKPOINT_BYTES`.

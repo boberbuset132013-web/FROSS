@@ -8,9 +8,11 @@ RUN apt-get -o Acquire::Retries=5 update \
     && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --retries 5 --timeout 120 --index-url https://download.pytorch.org/whl/cpu torch \
-    && python -m pip install --no-cache-dir --retries 5 --timeout 120 "onnx>=1.16,<2" "sentencepiece>=0.2.0,<0.3"
+    && python -m pip install --no-cache-dir --retries 5 --timeout 120 "onnx>=1.16,<2" "sentencepiece>=0.2.0,<0.3" "huggingface_hub>=0.27,<2"
 
 COPY fross_transformer.py /app/fross_transformer.py
+COPY fross_algorithms.py /app/fross_algorithms.py
+COPY services/python-brain/huggingface_storage.py /app/huggingface_storage.py
 COPY data/ /app/data/
 # The website training route imports training.distillation.prepare_corpus.
 # Copy the complete package, not only verify_checkpoint.py, so runtime training
@@ -31,7 +33,7 @@ ARG FROSS_MIN_PARAMETERS=64800000
 ARG FROSS_MAX_PARAMETERS=65000000
 
 # Normal Hostless builds skip checkpoint download. The running service loads the
-# verified checkpoint from GitHub Releases after the HTTP listener starts.
+# verified checkpoint from Hugging Face Hub first, then GitHub Releases/local storage after the HTTP listener starts.
 # Keep runtime model files in /tmp because Hostless mounts /app read-only.
 RUN set -eu; if [ "${FROSS_BUILD_BUNDLE_MODEL}" = "1" ]; then \
     echo "Bundling a pre-trained FROSS checkpoint for CI smoke testing..."; \

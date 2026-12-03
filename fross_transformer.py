@@ -27,6 +27,13 @@ from torch import nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+from fross_algorithms import (
+    apply_repetition_penalty,
+    build_context_parts,
+    clean_generated_answer,
+    top_p_filter,
+)
+
 VERSION = "FROSS Transformer 1.6"
 
 
@@ -1357,6 +1364,8 @@ def generate_reply(
     max_new_tokens: int | None = None,
     temperature: float | None = None,
     top_k: int = 12,
+    top_p: float = 0.92,
+    repetition_penalty: float = 1.12,
     native_runtime: Any = None,
 ) -> str:
     if not str(message).strip():
@@ -1369,21 +1378,7 @@ def generate_reply(
     # Keep the model input close to the exact sequence format used during training.
     # Long workflow instructions previously displaced useful user text from the
     # 500-token context window even though the model had never trained on those prompts.
-    context_parts: list[str] = []
-    for item in (knowledge if isinstance(knowledge, list) else [])[:2]:
-        if not isinstance(item, dict):
-            continue
-        title = str(item.get("title", item.get("topic", ""))).strip()[:90]
-        summary = str(item.get("summary", item.get("snippet", ""))).strip()[:180]
-        if title and summary:
-            context_parts.append(f"Знание: {title}. {summary}")
-    for item in (history if isinstance(history, list) else [])[-4:]:
-        if not isinstance(item, dict):
-            continue
-        role = "FROSS" if item.get("role") == "assistant" else "Пользователь"
-        content = " ".join(str(item.get("content", "")).split())[:240]
-        if content:
-            context_parts.append(f"{role}: {content}")
+    context_parts = build_context_parts(message, history, knowledge, max_history=8, max_knowledge=6)
 
     block_size = int(model.config["block_size"])
     prompt_budget = max(1, block_size - 1)
@@ -1430,13 +1425,11 @@ def generate_reply(
             logits[EOS_ID] = float("-inf")
         logits = logits / temp
         if recent_generated:
-            seen = set(recent_generated[-64:])
-            for token_id in seen:
-                if 4 <= token_id < logits.numel():
-                    logits[token_id] -= 0.45
+            logits = apply_repetition_penalty(logits, recent_generated, repetition_penalty, window=96)
         if top_k > 0 and top_k < logits.numel():
             cutoff = torch.topk(logits, top_k).values[-1]
             logits[logits < cutoff] = float("-inf")
+        logits = top_p_filter(logits, top_p)
         probabilities = torch.softmax(logits, dim=-1)
         if not torch.isfinite(probabilities).all() or float(probabilities.sum()) <= 0:
             break
@@ -1449,9 +1442,9 @@ def generate_reply(
         decoded = tokenizer.decode(generated)
         if "\nПользователь:" in decoded:
             decoded = decoded.split("\nПользователь:", 1)[0]
-            return _clean_generated_text(decoded)
+            return clean_generated_answer(_clean_generated_text(decoded))
     answer = tokenizer.decode(generated).split("\nПользователь:", 1)[0]
-    return _clean_generated_text(answer)
+    return clean_generated_answer(_clean_generated_text(answer))
 
 
 def _clean_generated_text(text: str) -> str:
