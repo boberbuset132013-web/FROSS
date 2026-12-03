@@ -99,3 +99,14 @@ the original repository corpora remain the offline fallback.
 repetition penalty, nucleus (top-p) filtering and output cleanup around the existing model.
 The learned weights and Transformer architecture remain FROSS-owned. These algorithms improve
 sampling/context handling; they do not substitute for more training data or optimizer steps.
+
+
+### Resumable training checkpoints
+
+When `HF_TOKEN` and `FROSS_HF_MODEL_REPO` are configured, each successfully completed
+website training stage uploads `fross-training-checkpoint.pt` to the private model repository.
+This is the full training checkpoint, including optimizer and RNG state; it is separate from
+the compact inference file `fross-transformer.pt`. If the Hostless container restarts and the
+local training file is missing, the next non-fresh training run restores the resumable checkpoint
+from Hugging Face before checking the stage target. The default download size limit is 2 GiB and
+can be changed with `FROSS_HF_MAX_TRAINING_CHECKPOINT_BYTES`.

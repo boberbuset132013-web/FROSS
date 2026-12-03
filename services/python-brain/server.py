@@ -1049,6 +1049,14 @@ def _run_training(target_steps: int, schedule_steps: int, fresh_run: bool = Fals
                 "phaseStartedAt": datetime.now(timezone.utc).isoformat(),
             })
         _training_log("Объединяю и проверяю обучающий корпус перед запуском токенизатора.")
+        if not fresh_run and not TRAINING_OUTPUT_PATH.is_file() and os.environ.get("FROSS_HF_MODEL_REPO", "").strip():
+            try:
+                from huggingface_storage import download_training_checkpoint
+                restored_source = download_training_checkpoint(TRAINING_OUTPUT_PATH)
+                if restored_source:
+                    _training_log("Восстановил контрольную точку обучения из Hugging Face: " + restored_source)
+            except Exception as hf_error:
+                _training_log("Контрольная точка обучения в Hugging Face недоступна (" + type(hf_error).__name__ + "); проверю локальные файлы.")
         corpus = _prepare_website_training_corpus()
         if fresh_run and TRAINING_OUTPUT_PATH.is_file():
             archive_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
@@ -1148,6 +1156,14 @@ def _run_training(target_steps: int, schedule_steps: int, fresh_run: bool = Fals
             force_cpu=False,
         )
         cancelled = bool(result.get("cancelled"))
+        if not cancelled and TRAINING_OUTPUT_PATH.is_file() and os.environ.get("FROSS_HF_MODEL_REPO", "").strip():
+            try:
+                from huggingface_storage import upload_training_checkpoint
+                training_checkpoint_url = upload_training_checkpoint(TRAINING_OUTPUT_PATH)
+                if training_checkpoint_url:
+                    _training_log("Контрольная точка с весами, оптимизатором и RNG сохранена в Hugging Face: " + training_checkpoint_url)
+            except Exception as hf_error:
+                _training_log("Не удалось сохранить checkpoint обучения в Hugging Face: " + type(hf_error).__name__)
         with TRAINING_LOCK:
             TRAINING_STATUS.update({
                 "state": "cancelled" if cancelled else "completed",

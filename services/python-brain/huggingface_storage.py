@@ -151,3 +151,71 @@ def upload_training_dataset(corpus_path: str | Path) -> str | None:
         commit_message="Store FROSS training corpus snapshot",
     )
     return "https://huggingface.co/datasets/" + repo_id
+
+
+def download_training_checkpoint(destination: str | Path) -> str | None:
+    """Restore the private full training checkpoint so a staged run can resume."""
+    repo_id = _repo_id("FROSS_HF_MODEL_REPO")
+    if not repo_id:
+        return None
+    from huggingface_hub import hf_hub_download
+    import torch
+
+    cached = Path(hf_hub_download(
+        repo_id=repo_id,
+        filename=os.environ.get("FROSS_HF_TRAINING_FILENAME", "fross-training-checkpoint.pt"),
+        repo_type="model",
+        token=_token() or None,
+        revision=os.environ.get("FROSS_HF_MODEL_REVISION", "main"),
+    ))
+    max_bytes = int(os.environ.get("FROSS_HF_MAX_TRAINING_CHECKPOINT_BYTES", str(2 * 1024 * 1024 * 1024)))
+    if cached.stat().st_size < MIN_CHECKPOINT_BYTES or cached.stat().st_size > max_bytes:
+        raise ValueError("Hugging Face training checkpoint size is outside the configured safety limit.")
+    checkpoint = torch.load(cached, map_location="cpu", weights_only=True)
+    metrics = checkpoint.get("metrics") if isinstance(checkpoint, dict) else None
+    config = checkpoint.get("config") if isinstance(checkpoint, dict) else None
+    resume_state = checkpoint.get("resume_state") if isinstance(checkpoint, dict) else None
+    if (
+        not isinstance(metrics, dict)
+        or not isinstance(config, dict)
+        or not isinstance(resume_state, dict)
+        or checkpoint.get("version") != "FROSS Transformer 1.6"
+        or int(checkpoint.get("format_version", 0)) != 3
+        or int(metrics.get("training_steps", 0)) < 1
+        or int(config.get("block_size", 0)) != 4096
+        or int(config.get("n_embd", 0)) != 520
+        or int(config.get("n_head", 0)) != 8
+    ):
+        raise ValueError("Hugging Face training checkpoint is not resumable FROSS Brain 1.6 data.")
+    target = Path(destination)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".huggingface-training-part")
+    try:
+        shutil.copyfile(cached, partial)
+        with partial.open("rb+") as handle:
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(partial, target)
+    finally:
+        partial.unlink(missing_ok=True)
+    return "huggingface-training:" + repo_id
+
+
+def upload_training_checkpoint(path: str | Path) -> str | None:
+    """Persist the optimizer/RNG checkpoint used to resume staged training."""
+    repo_id = _repo_id("FROSS_HF_MODEL_REPO")
+    token = _token()
+    if not repo_id or not token:
+        return None
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=token)
+    api.create_repo(repo_id=repo_id, repo_type="model", private=True, exist_ok=True)
+    api.upload_file(
+        path_or_fileobj=str(path),
+        path_in_repo=os.environ.get("FROSS_HF_TRAINING_FILENAME", "fross-training-checkpoint.pt"),
+        repo_id=repo_id,
+        repo_type="model",
+        commit_message="Save resumable FROSS Brain 1.6 training checkpoint",
+    )
+    return "https://huggingface.co/" + repo_id
