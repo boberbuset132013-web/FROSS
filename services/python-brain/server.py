@@ -33,6 +33,7 @@ except OSError:
     MODEL_SOURCE = "unknown"
 
 import fross_transformer as transformer  # noqa: E402
+from fross_algorithms import classify_runtime_error, normalize_user_text  # noqa: E402
 # Runtime containers may expose many host CPUs despite a small CPU quota.
 # Cap PyTorch's thread pools before the first model load or inference.
 transformer.configure_runtime_threads()
@@ -196,6 +197,50 @@ def _bootstrap_latest_github_checkpoint(destination: str | Path) -> str | None:
         partial.unlink(missing_ok=True)
 
 
+def _bootstrap_latest_huggingface_checkpoint(destination: str | Path) -> str | None:
+    """Prefer the configured Hugging Face model repo; preserve GitHub as fallback."""
+    repo_id = os.environ.get("FROSS_HF_MODEL_REPO", "").strip()
+    token = (os.environ.get("HF_TOKEN", "") or os.environ.get("HUGGINGFACE_HUB_TOKEN", "")
+             or os.environ.get("FROSS_HF_TOKEN", "")).strip()
+    if not repo_id or not token:
+        return None
+    candidate_path = Path(destination).with_name(Path(destination).name + ".hf-candidate")
+    try:
+        from huggingface_storage import download_checkpoint
+        source = download_checkpoint(candidate_path, min_steps=MODEL_UPLOAD_MIN_STEPS)
+        if not source:
+            return None
+        # Load the actual state dict before accepting the Hub file; metadata alone
+        # cannot prove that tensor names and shapes match the running architecture.
+        candidate, candidate_tokenizer, status = transformer.load_model(candidate_path)
+        if candidate is None or candidate_tokenizer is None:
+            raise ValueError("Downloaded Hugging Face checkpoint failed strict model loading: "
+                             + str(status.get("reason", "unknown")))
+        parameters = sum(parameter.numel() for parameter in candidate.parameters())
+        if (candidate_tokenizer.vocab_size != MODEL_UPLOAD_VOCAB_SIZE
+                or not _runtime_checkpoint_profile_matches(
+                    {**status, "vocab_size": candidate_tokenizer.vocab_size,
+                     "context_size": int(candidate.config.get("block_size", 0))},
+                    candidate.config, parameters)
+                or int(status.get("training_steps", 0)) < MODEL_UPLOAD_MIN_STEPS):
+            raise ValueError("Downloaded Hugging Face checkpoint failed FROSS profile validation.")
+        del candidate, candidate_tokenizer
+        os.replace(candidate_path, destination)
+        Path(ONNX_MODEL_PATH).unlink(missing_ok=True)
+        try:
+            (ROOT / "fross-model-source.txt").write_text(source + "\n", encoding="utf-8")
+        except OSError:
+            pass
+        print("FROSS startup: downloaded and strictly validated model from " + repo_id + ".", flush=True)
+        return source
+    except Exception as exc:
+        print("FROSS startup: Hugging Face model unavailable (" + type(exc).__name__
+              + "); falling back to the existing GitHub/local model source.", flush=True)
+        return None
+    finally:
+        candidate_path.unlink(missing_ok=True)
+
+
 TRANSFORMER_MODEL = None
 TRANSFORMER_TOKENIZER = None
 TRANSFORMER_STATUS: dict[str, Any] = {"loaded": False, "reason": "startup-pending"}
@@ -242,7 +287,9 @@ def _load_startup_model_background() -> None:
     try:
         downloaded_source = None
         for attempt in range(1, 4):
-            downloaded_source = _bootstrap_latest_github_checkpoint(TRANSFORMER_MODEL_PATH)
+            downloaded_source = _bootstrap_latest_huggingface_checkpoint(TRANSFORMER_MODEL_PATH)
+            if not downloaded_source:
+                downloaded_source = _bootstrap_latest_github_checkpoint(TRANSFORMER_MODEL_PATH)
             # An existing verified checkpoint can be reused even when GitHub is
             # temporarily unavailable; otherwise retry the remote fetch briefly.
             if downloaded_source or Path(TRANSFORMER_MODEL_PATH).is_file():
@@ -663,8 +710,11 @@ def handle_model_upload(handler: BaseHTTPRequestHandler) -> None:
     forwarded_github_token = handler.headers.get("X-FROSS-GITHUB-TOKEN", "").strip()
     if forwarded_github_token and not github_token:
         github_token = forwarded_github_token
-    if len(github_token) < 20:
-        respond(handler, 503, {"ok": False, "error": "GitHub-токен не передан Worker и не настроен в Hostless."})
+    hf_token = (os.environ.get("HF_TOKEN", "") or os.environ.get("HUGGINGFACE_HUB_TOKEN", "")
+                or os.environ.get("FROSS_HF_TOKEN", "")).strip()
+    hf_repo = os.environ.get("FROSS_HF_MODEL_REPO", "").strip()
+    if len(github_token) < 20 and (len(hf_token) < 20 or not hf_repo):
+        respond(handler, 503, {"ok": False, "error": "Настрой FROSS_GITHUB_TOKEN или HF_TOKEN вместе с FROSS_HF_MODEL_REPO в Hostless."})
         return
 
     try:
@@ -726,15 +776,31 @@ def handle_model_upload(handler: BaseHTTPRequestHandler) -> None:
                 raise ValueError("Новая ONNX-модель не прошла проверку C++ runtime.")
 
         sha256 = digest.hexdigest()
-        manifest, manifest_warning = _publish_checkpoint_to_github(
-            temp_checkpoint,
-            sha256=sha256,
-            training_steps=int(metrics["training_steps"]),
-            vocab_size=int(metrics["vocab_size"]),
-            parameters=int(metrics["parameters"]),
-            context_size=int(metrics["context_size"]),
-            github_token=github_token,
-        )
+        if len(github_token) >= 20:
+            manifest, manifest_warning = _publish_checkpoint_to_github(
+                temp_checkpoint,
+                sha256=sha256,
+                training_steps=int(metrics["training_steps"]),
+                vocab_size=int(metrics["vocab_size"]),
+                parameters=int(metrics["parameters"]),
+                context_size=int(metrics["context_size"]),
+                github_token=github_token,
+            )
+        else:
+            manifest = {"tag": "huggingface-primary", "release_url": "", "download_url": ""}
+            manifest_warning = "GitHub Release storage is not configured; Hugging Face is the primary model store."
+        huggingface_url = None
+        huggingface_warning = ""
+        if os.environ.get("FROSS_HF_MODEL_REPO", "").strip():
+            try:
+                from huggingface_storage import upload_checkpoint
+                huggingface_url = upload_checkpoint(temp_checkpoint)
+            except Exception as hf_error:
+                huggingface_warning = type(hf_error).__name__ + ": " + str(hf_error)[:180]
+                print("FROSS Hugging Face mirror failed: " + huggingface_warning, flush=True)
+        if len(github_token) < 20 and not huggingface_url:
+            raise RuntimeError("Hugging Face не сохранил checkpoint; модель не активирована, текущие веса оставлены без изменений. "
+                               + (huggingface_warning or "Проверь HF_TOKEN и FROSS_HF_MODEL_REPO."))
         _activate_uploaded_checkpoint(
             temp_checkpoint,
             temp_onnx,
@@ -742,12 +808,12 @@ def handle_model_upload(handler: BaseHTTPRequestHandler) -> None:
             new_tokenizer,
             metrics,
             candidate_native,
-            "github-release:" + str(manifest.get("tag", "latest")),
+            "huggingface:" + os.environ.get("FROSS_HF_MODEL_REPO", "").strip() if huggingface_url else "github-release:" + str(manifest.get("tag", "latest")),
         )
         candidate_native = None
         respond(handler, 200, {
             "ok": True,
-            "message": "Модель проверена, сохранена в GitHub Releases и активирована без пересборки Docker.",
+            "message": "Модель проверена, сохранена" + (" в GitHub Releases" if len(github_token) >= 20 else "") + (" и в Hugging Face" if huggingface_url else "") + " и активирована без пересборки Docker.",
             "training_steps": int(metrics["training_steps"]),
             "vocab_size": int(metrics["vocab_size"]),
             "context_size": int(metrics["context_size"]),
@@ -756,6 +822,8 @@ def handle_model_upload(handler: BaseHTTPRequestHandler) -> None:
             "release_url": manifest.get("release_url", ""),
             "download_url": manifest.get("download_url", ""),
             "manifest_warning": manifest_warning,
+            "huggingface_url": huggingface_url,
+            "huggingface_warning": huggingface_warning,
         })
     except Exception as exc:
         if candidate_native is not None:
@@ -886,8 +954,19 @@ def _prepare_website_training_corpus() -> Path:
     base_path = ROOT / "data" / "fross_corpus.jsonl"
     teacher_path = ROOT / "data" / "fross_teacher_corpus.jsonl"
     output_path = TRAINING_OUTPUT_PATH.with_name("fross-training-corpus-8k-64m.jsonl")
+    # A configured private Hugging Face dataset takes precedence; local repository
+    # corpora remain the offline fallback and are never deleted or overwritten.
+    if os.environ.get("FROSS_HF_DATASET_REPO", "").strip():
+        try:
+            from huggingface_storage import download_training_corpora
+            remote_paths = download_training_corpora(output_path.parent / "hf-dataset-cache")
+            if remote_paths:
+                base_path, teacher_path = remote_paths
+                _training_log("Использую обучающие корпуса из Hugging Face Dataset.")
+        except Exception as exc:
+            _training_log("Hugging Face Dataset недоступен (" + type(exc).__name__ + "); использую локальные корпуса.")
     base_records = read_corpus(base_path)
-    teacher_records = read_corpus(teacher_path, required=False)
+    teacher_records = read_corpus(teacher_path, required=False) if teacher_path.is_file() else []
     merged, duplicates = merge_records(base_records, teacher_records)
     if len(merged) < 8:
         raise ValueError("Объединённый обучающий корпус содержит слишком мало примеров.")
@@ -898,6 +977,14 @@ def _prepare_website_training_corpus() -> Path:
         + ", уникальных " + str(len(merged))
         + ", повторов исключено " + str(duplicates) + "; SHA-256 " + digest[:16] + "."
     )
+    if os.environ.get("FROSS_HF_DATASET_REPO", "").strip():
+        try:
+            from huggingface_storage import upload_training_dataset
+            dataset_url = upload_training_dataset(output_path)
+            if dataset_url:
+                _training_log("Снимок обучающего корпуса сохранён в Hugging Face: " + dataset_url)
+        except Exception as exc:
+            _training_log("Не удалось синхронизировать Dataset с Hugging Face: " + type(exc).__name__)
     return output_path
 
 
@@ -1373,7 +1460,7 @@ class Handler(BaseHTTPRequestHandler):
         if not raw_message:
             respond(self, 400, {"handled": False, "error": "Message is required."})
             return
-        message = raw_message.strip()
+        message = normalize_user_text(raw_message, limit=30000)
         mode = "reasoning" if str(body.get("mode", "normal")).lower() in ("reasoning", "deep") else "normal"
         # Do not let a low-CPU host spend minutes generating one HTTP response.
         # The Worker sends an explicit budget; direct callers get a safe mode-based default.
@@ -1444,6 +1531,7 @@ class Handler(BaseHTTPRequestHandler):
                 "engine": ENGINE_NAME,
                 "kind": "generation-error",
                 "diagnostic": type(exc).__name__,
+                "errorCategory": classify_runtime_error(exc),
                 "generationModel": TRANSFORMER_STATUS.get("version"),
                 "generationModelStatus": TRANSFORMER_STATUS,
             })

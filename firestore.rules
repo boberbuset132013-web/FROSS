@@ -47,6 +47,52 @@ service cloud.firestore {
       allow delete: if signedInAs(userId);
     }
 
+    // Private long-term AI memories. These are separate from messenger chats,
+    // and each account can access only its own records.
+    match /users/{userId}/aiMemory/{memoryId} {
+      allow get, list: if signedInAs(userId);
+      allow create, update: if signedInAs(userId)
+        && request.resource.data.keys().hasOnly([
+          'schemaVersion', 'kind', 'content', 'keywords', 'importance',
+          'source', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.kind is string
+        && request.resource.data.kind.size() <= 40
+        && request.resource.data.content is string
+        && request.resource.data.content.size() >= 1
+        && request.resource.data.content.size() <= 3000
+        && request.resource.data.keywords is list
+        && request.resource.data.keywords.size() <= 24
+        && request.resource.data.importance is number
+        && request.resource.data.importance >= 0
+        && request.resource.data.importance <= 1
+        && request.resource.data.source is string
+        && request.resource.data.source.size() <= 80
+        && request.resource.data.createdAt is timestamp
+        && request.resource.data.updatedAt is timestamp;
+      allow delete: if signedInAs(userId);
+    }
+
+    // User feedback can be stored for later review and future training curation.
+    // It is not automatically fed into model weights.
+    match /users/{userId}/aiFeedback/{feedbackId} {
+      allow get, list: if signedInAs(userId);
+      allow create: if signedInAs(userId)
+        && request.resource.data.keys().hasOnly([
+          'schemaVersion', 'messageId', 'rating', 'reason', 'createdAt'
+        ])
+        && request.resource.data.schemaVersion == 1
+        && request.resource.data.messageId is string
+        && request.resource.data.messageId.size() <= 160
+        && request.resource.data.rating in ['helpful', 'unhelpful']
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() <= 1200
+        && request.resource.data.createdAt is timestamp;
+      allow update: if false;
+      allow delete: if signedInAs(userId);
+    }
+
     match /users/{userId}/chats/{chatId} {
       allow get, list: if signedInAs(userId);
 

@@ -45,7 +45,7 @@ jobs:
           PY
           node --check "$RUNNER_TEMP/fross-training-ui.js"
       - name: Compile Python sources
-        run: python -m compileall -q fross_transformer.py training/distillation tests
+        run: python -m compileall -q fross_transformer.py fross_algorithms.py services/python-brain training/distillation tests
       - name: Validate and merge teacher corpus
         run: python training/distillation/prepare_corpus.py --base data/fross_corpus.jsonl --teacher data/fross_teacher_corpus.jsonl --output "$RUNNER_TEMP/fross-training-corpus.jsonl"
       - name: Check the real training corpus reaches Brain 1.6 Unigram vocabulary target
