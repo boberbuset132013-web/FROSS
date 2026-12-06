@@ -1141,7 +1141,7 @@ def train_model(
     }
 
 
-def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer | None, SentencePieceTokenizer | None, dict[str, Any]]:
+def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer | None, BPETokenizer | SentencePieceTokenizer | None, dict[str, Any]]:
     configure_runtime_threads()
     target = Path(path)
     if not target.is_file():
@@ -1150,13 +1150,50 @@ def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer 
         checkpoint = torch.load(target, map_location="cpu", weights_only=True)
         if not isinstance(checkpoint, dict):
             raise ValueError("Checkpoint root is not a dictionary.")
-        if int(checkpoint.get("format_version", 0)) != 3:
+        format_version = int(checkpoint.get("format_version", 0))
+        checkpoint_version = checkpoint.get("version")
+
+        # Legacy inference fallback: load a genuine Brain 1.4 BPE checkpoint
+        # with its own tokenizer and saved architecture. This does NOT convert
+        # it into Brain 1.6; it only allows the older model to run safely.
+        if format_version == 2 and checkpoint_version == "FROSS Transformer 1.4":
+            tokenizer_info = checkpoint.get("tokenizer")
+            config = checkpoint.get("config")
+            state_dict = checkpoint.get("state_dict")
+            if not isinstance(tokenizer_info, dict):
+                raise ValueError("Legacy Brain 1.4 checkpoint is missing its BPE tokenizer.")
+            if not isinstance(config, dict) or not isinstance(state_dict, dict):
+                raise ValueError("Legacy Brain 1.4 checkpoint is missing model configuration or weights.")
+            tokenizer = BPETokenizer(**tokenizer_info)
+            model = FrossTransformer(tokenizer.vocab_size, config)
+            if checkpoint.get("inference_quantization") == "int8-rowwise-v1":
+                state_dict = _dequantize_inference_state_dict(state_dict)
+            # Strict loading prevents partially matched or silently corrupted weights.
+            model.load_state_dict(state_dict, strict=True)
+            device = _preferred_device()
+            model.to(device)
+            model.eval()
+            metrics = checkpoint.get("metrics", {})
+            if not isinstance(metrics, dict):
+                metrics = {}
+            return model, tokenizer, {
+                **metrics,
+                "loaded": True,
+                "version": checkpoint_version,
+                "path": str(target),
+                "device": str(device),
+                "compatibility_mode": "legacy-brain-1.4-bpe-inference",
+                "tokenizer_type": "bpe",
+                "converted_to_brain_1_6": False,
+            }
+
+        if format_version != 3:
             tokenizer_info = checkpoint.get("tokenizer")
             config_info = checkpoint.get("config")
             state_info = checkpoint.get("state_dict")
             diagnostics = {
                 "format_version": checkpoint.get("format_version"),
-                "version": checkpoint.get("version"),
+                "version": checkpoint_version,
                 "top_level_keys": sorted(str(key) for key in checkpoint.keys()),
                 "tokenizer_type": type(tokenizer_info).__name__,
                 "tokenizer_keys": sorted(str(key) for key in tokenizer_info.keys()) if isinstance(tokenizer_info, dict) else None,
@@ -1167,7 +1204,7 @@ def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer 
                 "Unsupported checkpoint format; metadata=" +
                 json.dumps(diagnostics, ensure_ascii=False, sort_keys=True)
             )
-        if checkpoint.get("version") not in {VERSION, "FROSS Transformer 1.5"}:
+        if checkpoint_version not in {VERSION, "FROSS Transformer 1.5"}:
             raise ValueError("Checkpoint version is incompatible with this FROSS Brain.")
         tokenizer = SentencePieceTokenizer(**checkpoint["tokenizer"])
         config = checkpoint["config"]
@@ -1179,12 +1216,18 @@ def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer 
         device = _preferred_device()
         model.to(device)
         model.eval()
+        metrics = checkpoint.get("metrics", {})
+        if not isinstance(metrics, dict):
+            metrics = {}
         return model, tokenizer, {
+            **metrics,
             "loaded": True,
-            "version": checkpoint.get("version", VERSION),
+            "version": checkpoint_version or VERSION,
             "path": str(target),
             "device": str(device),
-            **checkpoint.get("metrics", {}),
+            "compatibility_mode": "brain-1.6-sentencepiece",
+            "tokenizer_type": "sentencepiece-unigram",
+            "converted_to_brain_1_6": True,
         }
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, EOFError) as exc:
         return None, None, {
@@ -1376,7 +1419,7 @@ def _social_reply(message: str) -> str | None:
 @torch.inference_mode()
 def generate_reply(
     model: FrossTransformer,
-    tokenizer: BPETokenizer,
+    tokenizer: BPETokenizer | SentencePieceTokenizer,
     message: str,
     *,
     history: list[dict[str, Any]] | None = None,
