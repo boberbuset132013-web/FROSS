@@ -1170,7 +1170,11 @@ def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer 
             **checkpoint.get("metrics", {}),
         }
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, EOFError) as exc:
-        return None, None, {"loaded": False, "reason": type(exc).__name__, "path": str(target)}
+        return None, None, {
+            "loaded": False,
+            "reason": f"{type(exc).__name__}: {exc}",
+            "path": str(target)
+        }
 
 
 def export_onnx_model(
