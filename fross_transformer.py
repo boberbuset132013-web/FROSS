@@ -1148,8 +1148,25 @@ def load_model(path: str | Path = DEFAULT_CHECKPOINT) -> tuple[FrossTransformer 
         return None, None, {"loaded": False, "reason": "checkpoint-missing", "path": str(target)}
     try:
         checkpoint = torch.load(target, map_location="cpu", weights_only=True)
+        if not isinstance(checkpoint, dict):
+            raise ValueError("Checkpoint root is not a dictionary.")
         if int(checkpoint.get("format_version", 0)) != 3:
-            raise ValueError("Checkpoint is not in the FROSS Brain 1.6 SentencePiece format.")
+            tokenizer_info = checkpoint.get("tokenizer")
+            config_info = checkpoint.get("config")
+            state_info = checkpoint.get("state_dict")
+            diagnostics = {
+                "format_version": checkpoint.get("format_version"),
+                "version": checkpoint.get("version"),
+                "top_level_keys": sorted(str(key) for key in checkpoint.keys()),
+                "tokenizer_type": type(tokenizer_info).__name__,
+                "tokenizer_keys": sorted(str(key) for key in tokenizer_info.keys()) if isinstance(tokenizer_info, dict) else None,
+                "config_keys": sorted(str(key) for key in config_info.keys()) if isinstance(config_info, dict) else None,
+                "state_dict_entries": len(state_info) if isinstance(state_info, dict) else None,
+            }
+            raise ValueError(
+                "Unsupported checkpoint format; metadata=" +
+                json.dumps(diagnostics, ensure_ascii=False, sort_keys=True)
+            )
         if checkpoint.get("version") not in {VERSION, "FROSS Transformer 1.5"}:
             raise ValueError("Checkpoint version is incompatible with this FROSS Brain.")
         tokenizer = SentencePieceTokenizer(**checkpoint["tokenizer"])
