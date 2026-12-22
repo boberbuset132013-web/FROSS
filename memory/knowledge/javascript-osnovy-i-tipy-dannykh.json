@@ -5,7 +5,7 @@
   "slug": "javascript-osnovy-i-tipy-dannykh",
   "topic": "JavaScript: основы и типы данных",
   "createdAt": "2026-10-25T14:40:07.787Z",
-  "updatedAt": "2026-12-21T03:00:21.368Z",
+  "updatedAt": "2026-12-22T03:00:21.358Z",
   "summary": "If an internal link incorrectly led you here, you may wish to change the link to point directly to the intended article. Retrieved from \" https://en.wikipedia.org/w/index.php?title=MDN&oldid=1282032390 \" Category : Disambiguation pages Hidden categories: Short description is different from Wikidata All article disambiguation pages All disambiguation pages 👋 Welcome, Bienvenue, ようこそ, 환영합니다, Bienvenido, Bem-vindos, Добро пожаловать, 欢迎, 歡迎, أهلا MDN Web Docs is an open-source, collaborative project that documents web platform technologies, including CSS, HTML, JavaScript, and Web APIs. The MDN Web Docs project welcomes contributions from everyone who shares our goals and wants to contribute constructively and respectfully within our community. 🌎 Our community We're proud to have a global community of contributors and developers, who also want to say 👋 స్వాగతం സ്വാഗതം Merhaba خوش آمدید स्वागत है Selamat Datang வணக்கம் მოგესალმებით Ласкаво просимо مرحباً خوش آمدی স্বাগতম Dobro došli שלום Добре дошли 환영합니다 ✉️ Get in touch You can ask quest days hours minutes seconds Hi there, welcome to Microsoft Personal Find what you need faster with AI-powered suggestions \" size=\"l\" alignment=\"center\" theme=\"day\"> Find what you need faster with AI-powered suggestions Ask a question Surface exclusives XBOX exclusives Sign in to my account Surface Pr New Surface Mouse Read more Read less Shop now Secondary Nav Shop Surface Shop Microsoft 365 Shop XBOX Find your next PC Shop accessories Shop for your business *​ \" data-en-title=\"Microsoft 365 Personal & Premium\" size=\"s\" slot=\"card-banner__content-body\"> Save 30% Microsoft 365 Personal & Premium Read more Read less Shop now Intelligence built for work Turn data into insights in the apps you already know with Microsoft Copilot. This is the place to discuss best practices, news, and the latest trends and topics related...",
   "keyPoints": [
     "If an internal link incorrectly led you here, you may wish to change the link to point directly to the intended article.",
@@ -156,7 +156,7 @@
         "documents"
       ],
       "source": "article text",
-      "score": 0.225
+      "score": 0.125
     },
     {
       "schemaVersion": 2,
@@ -1678,7 +1678,7 @@
       "schemaVersion": 2,
       "kind": "source-note",
       "topic": "JavaScript: основы и типы данных",
-      "title": "GitHub - mdn/content: The official source for MDN Web Docs content ...",
+      "title": "GitHub - mdn/content: The official source for MDN Web Docs ...",
       "url": "https://github.com/mdn/content",
       "snippet": "Welcome to MDN Web Docs MDN Web Docs is an open-source, collaborative project that documents web technologies including CSS, HTML, JavaScript, and Web APIs. Alongside detailed reference documentation, we provide extensive learning resources for students and beginners getting started with web development. MDN's mission MDN's mission is to provide a blueprint for a better internet and empower a new generation of developers and content creators to build it. The strength of MDN Web Docs lies in its vast community of active readers and contributors. Since 2005, approximately 45,000 contributors have created the documentation we know and love. Together, contributors have created over 45,000 documents that make up an up-to-date, comprehensive, and free resource for web developers worldwide. In addition to English-language articles, over 35 volunteers lead translation and localization efforts for Chinese, French, Japanese, Korean, Portuguese, Russian, and Spanish. Build the site To set up the site locally, you need to have Node.js installed, which comes bundled with npm . You can check if these are installed by running the following commands: node -v npm -v After you have installed Node.js, you can install the dependencies using npm install and start the local preview: npm i npm start Once started, a live preview is available at http://localhost:5042/ . Contribute to MDN Web Docs You can contribute to MDN Web Docs and be a part of our community through content contributions, engineering, or translation work. The MDN Web Docs project welcomes contributions from everyone who shares our goals and wants to contribute constructively and respectfully within our community. To find out how to get started, see the CONTRIBUTING.md document in this repository. By participating in and contributing to our projects and discussions, you acknowledge that you have read and agree to our Code of Conduct , which means adhering to Mozilla's Community Participation Guidelines . Get in touch You can communicate with the MDN Web Docs team and community using the communication channels .",
       "summary": "Welcome to MDN Web Docs MDN Web Docs is an open-source, collaborative project that documents web technologies including CSS, HTML, JavaScript, and Web APIs. Contribute to MDN Web Docs You can contribute to MDN Web Docs and be a part of our community through content contributions, engineering, or translation work. The MDN Web Docs project welcomes contributions from everyone who shares our goals and wants to contribute constructively and respectfully within our community.",
@@ -1694,11 +1694,11 @@
         "to",
         "web",
         "docs",
-        "content",
         "you",
         "javascript",
         "типы",
         "данных",
+        "content",
         "of",
         "in",
         "community",
